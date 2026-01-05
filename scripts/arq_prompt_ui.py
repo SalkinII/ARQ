@@ -10,12 +10,25 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import urllib.request
 import urllib.error
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 from flask import Flask, request, redirect, url_for, render_template_string
+
+# Add prototype to path for workflow imports
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+try:
+    from prototype.workflow_runner import WorkflowRunner
+    from prototype.llm_client import LlmClient
+    from prototype.arq_validator import ArqValidator
+except ImportError:
+    # Graceful degradation if prototype not available
+    WorkflowRunner = None
+    LlmClient = None
+    ArqValidator = None
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -118,6 +131,93 @@ def call_ollama(prompt_text: str, base_url: str, model: str) -> Dict[str, Any]:
     return {"raw_text": "", "parsed": None, "error": str(exc)}
 
 
+def discover_workflows() -> Dict[str, Dict[str, Any]]:
+  """
+  Discover workflows by scanning workflows/ directory for workflow.json files.
+  
+  Returns:
+    Dictionary mapping workflow ID to workflow metadata (id, name, version, description, path)
+  """
+  workflows = {}
+  workflows_dir = REPO_ROOT / "workflows"
+  
+  if not workflows_dir.exists():
+    return workflows
+  
+  # Recursively find all workflow.json files
+  for workflow_json_path in workflows_dir.rglob("workflow.json"):
+    try:
+      with open(workflow_json_path, 'r', encoding='utf-8') as f:
+        workflow_data = json.load(f)
+      
+      workflow_id = workflow_data.get("id")
+      if workflow_id:
+        workflows[workflow_id] = {
+          "id": workflow_id,
+          "name": workflow_data.get("name", workflow_id),
+          "version": workflow_data.get("version", "unknown"),
+          "description": workflow_data.get("description", ""),
+          "path": str(workflow_json_path)
+        }
+    except Exception as exc:
+      # Skip invalid workflow files
+      agent_log("H6", "arq_prompt_ui.py:discover_workflows", "workflow_load_error", {
+        "path": str(workflow_json_path),
+        "error": str(exc)
+      })
+  
+  return workflows
+
+
+def run_workflow(workflow_path: str, initial_state: Dict[str, Any], base_url: str, model: str) -> Dict[str, Any]:
+  """
+  Execute a workflow and return final state.
+  
+  Args:
+    workflow_path: Path to workflow.json file
+    initial_state: Initial state dictionary
+    base_url: Ollama base URL
+    model: Model name
+    
+  Returns:
+    Dictionary with 'state' (final state dict) and 'error' (error message if any)
+  """
+  if WorkflowRunner is None:
+    return {"state": None, "error": "WorkflowRunner not available. Ensure prototype module is installed."}
+  
+  try:
+    workflow_path_obj = Path(workflow_path)
+    if not workflow_path_obj.exists():
+      return {"state": None, "error": f"Workflow file not found: {workflow_path}"}
+    
+    # Initialize components
+    llm_client = LlmClient(base_url=base_url, model=model)
+    arq_validator = ArqValidator()
+    runner = WorkflowRunner(llm_client=llm_client, arq_validator=arq_validator)
+    
+    # Ensure currentNode is set
+    if "currentNode" not in initial_state:
+      # Load workflow to get entry node
+      with open(workflow_path_obj, 'r', encoding='utf-8') as f:
+        workflow_data = json.load(f)
+      initial_state["currentNode"] = workflow_data.get("entryNode", "start")
+    
+    # Run workflow
+    final_state = runner.run(workflow_path_obj, initial_state)
+    
+    return {"state": final_state.to_dict(), "error": None}
+    
+  except Exception as exc:
+    import traceback
+    error_msg = f"Workflow execution failed: {str(exc)}"
+    agent_log("H7", "arq_prompt_ui.py:run_workflow", "workflow_execution_error", {
+      "workflow_path": workflow_path,
+      "error": str(exc),
+      "traceback": traceback.format_exc()
+    })
+    return {"state": None, "error": error_msg}
+
+
 TEMPLATE = r"""
 <!doctype html>
 <html lang="en">
@@ -127,6 +227,7 @@ TEMPLATE = r"""
   <style>
     body { font-family: Arial, sans-serif; margin: 24px; background: #f7f7f7; }
     h1 { margin-top: 0; }
+    h2 { margin-top: 24px; margin-bottom: 12px; border-bottom: 2px solid #ddd; padding-bottom: 8px; }
     .container { display: flex; gap: 16px; }
     .card { background: #fff; padding: 16px; border: 1px solid #ddd; border-radius: 6px; box-shadow: 0 1px 2px rgba(0,0,0,0.05); }
     .card h3 { margin-top: 0; }
@@ -142,11 +243,15 @@ TEMPLATE = r"""
     .status { margin-bottom: 12px; color: #0a6c1f; }
     .error { color: #b00020; margin-top: 8px; }
     .small { font-size: 12px; color: #555; }
+    .trace-entry { margin-top: 16px; padding: 12px; background: #f9f9f9; border-left: 3px solid #0b5cff; }
+    .trace-entry h4 { margin-top: 0; }
   </style>
 </head>
 <body>
   <h1>ARQ Prompt UI</h1>
   {% if status %}<div class="status">{{ status }}</div>{% endif %}
+  
+  <h2>Prompts</h2>
   <div class="card">
     <form method="get" action="{{ url_for('index') }}">
       <label for="prompt_id">Choose prompt</label>
@@ -215,6 +320,91 @@ TEMPLATE = r"""
       {% endif %}
     </div>
   </div>
+
+  <h2>Workflows</h2>
+  <div class="card">
+    <form method="get" action="{{ url_for('index') }}">
+      <label for="workflow_id">Choose workflow</label>
+      <select name="workflow_id" id="workflow_id" onchange="this.form.submit()">
+        <option value="">-- Select workflow --</option>
+        {% for wid, wf in workflows.items() %}
+          <option value="{{ wid }}" {% if wid == current_workflow_id %}selected{% endif %}>
+            {{ wf.name }} ({{ wf.version }})
+          </option>
+        {% endfor %}
+      </select>
+    </form>
+  </div>
+
+  {% if current_workflow %}
+    <div class="container">
+      <div class="card" style="flex:1;">
+        <h3>Workflow: {{ current_workflow.name }}</h3>
+        <p class="small">{{ current_workflow.description }}</p>
+        <form method="post" action="{{ url_for('index', workflow_id=current_workflow_id) }}">
+          <label for="workflow_item">Item to classify</label>
+          <input id="workflow_item" name="workflow_item" value="{{ workflow_item }}" placeholder="e.g., tomato" />
+          <div class="small">Enter the item name to classify (for arq-toy workflow)</div>
+          
+          <div class="row" style="margin-top: 12px;">
+            <div>
+              <label for="workflow_base_url">Base URL</label>
+              <input id="workflow_base_url" name="workflow_base_url" value="{{ base_url }}" />
+            </div>
+            <div>
+              <label for="workflow_model">Model</label>
+              <input id="workflow_model" name="workflow_model" value="{{ model }}" />
+            </div>
+          </div>
+          
+          <div class="actions">
+            <button type="submit" name="action" value="run_workflow" class="btn">Run Workflow</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <h3>Workflow Results</h3>
+        {% if workflow_result %}
+          {% if workflow_result.error %}
+            <div class="error">Error: {{ workflow_result.error }}</div>
+          {% else %}
+            {% set state = workflow_result.state %}
+            <h4>Final State</h4>
+            <div><strong>Item:</strong> {{ state.get('item', 'N/A') }}</div>
+            <div><strong>Classification:</strong> {{ state.get('classification', 'N/A') }}</div>
+            <div><strong>Reason:</strong> {{ state.get('reason', 'N/A') }}</div>
+            <div><strong>Current Node:</strong> {{ state.get('currentNode', 'N/A') }}</div>
+            
+            {% set trace = state.get('arqTrace', []) %}
+            {% if trace %}
+              <h4 style="margin-top: 24px;">ARQ Trace ({{ trace|length }} entries)</h4>
+              {% for entry in trace %}
+                <div class="trace-entry">
+                  <h4>[{{ loop.index }}] Node: {{ entry.node_id }}</h4>
+                  <div class="small">Timestamp: {{ entry.timestamp }}</div>
+                  {% if entry.outcome %}
+                    <div class="small">Outcome: {{ entry.outcome }}</div>
+                  {% endif %}
+                  <div><strong>ARQ Query:</strong></div>
+                  <pre>{{ entry.arq_query | tojson(indent=2) }}</pre>
+                </div>
+              {% endfor %}
+            {% else %}
+              <div class="small">No ARQ trace entries.</div>
+            {% endif %}
+            
+            <details style="margin-top: 16px;">
+              <summary class="small" style="cursor: pointer;">View Full State JSON</summary>
+              <pre style="margin-top: 8px;">{{ state | tojson(indent=2) }}</pre>
+            </details>
+          {% endif %}
+        {% else %}
+          <div class="small">No workflow executed yet. Select a workflow and click "Run Workflow".</div>
+        {% endif %}
+      </div>
+    </div>
+  {% endif %}
 </body>
 </html>
 """
@@ -226,20 +416,62 @@ def index():
   prompts = load_prompts()
   prompt_ids = sorted(prompts.keys())
   run_result = None
-
+  
+  # Discover workflows
+  workflows = discover_workflows()
+  workflow_ids = sorted(workflows.keys())
+  
+  # Get current selections
   current_id = request.args.get("prompt_id") or (prompt_ids[0] if prompt_ids else "")
   if current_id not in prompts and prompt_ids:
     current_id = prompt_ids[0]
+  
+  current_workflow_id = request.args.get("workflow_id") or ""
+  current_workflow = workflows.get(current_workflow_id) if current_workflow_id else None
+  workflow_result = None
+  workflow_item = request.form.get("workflow_item", "") or request.args.get("workflow_item", "")
 
   if request.method == "POST":
     action = request.form.get("action", "save")
     # region agent log
-    agent_log("H4", "arq_prompt_ui.py:index", "post_request", {"prompt_id": current_id, "action": action})
+    agent_log("H4", "arq_prompt_ui.py:index", "post_request", {
+      "prompt_id": current_id,
+      "workflow_id": current_workflow_id,
+      "action": action
+    })
     # endregion
-    if not current_id:
-      return "No prompt selected", 400
-
-    if action == "save":
+    
+    if action == "run_workflow":
+      # Handle workflow execution
+      if not current_workflow_id:
+        status = "No workflow selected."
+      else:
+        base_url = request.form.get("workflow_base_url", DEFAULT_BASE_URL)
+        model = request.form.get("workflow_model", DEFAULT_MODEL)
+        workflow_item = request.form.get("workflow_item", "")
+        
+        # Build initial state
+        initial_state = {}
+        if workflow_item:
+          initial_state["item"] = workflow_item
+        
+        # Execute workflow
+        workflow_result = run_workflow(
+          current_workflow["path"],
+          initial_state,
+          base_url,
+          model
+        )
+        
+        if workflow_result.get("error"):
+          status = f"Workflow execution failed: {workflow_result['error']}"
+        else:
+          status = f"Workflow '{current_workflow['name']}' executed successfully."
+    
+    elif action == "save":
+      if not current_id:
+        return "No prompt selected", 400
+      
       preamble = request.form.get("preamble", "")
       task = request.form.get("task", "")
       expected_keys_raw = request.form.get("expected_keys", "")
@@ -266,6 +498,9 @@ def index():
       status = f"Saved prompt '{current_id}'."
 
     elif action == "run":
+      if not current_id:
+        return "No prompt selected", 400
+      
       base_url = request.form.get("base_url", DEFAULT_BASE_URL)
       model = request.form.get("model", DEFAULT_MODEL)
       prompt = prompts.get(current_id, {})
@@ -276,12 +511,15 @@ def index():
       status = f"Unknown action '{action}'."
   else:
     # region agent log
-    agent_log("H4", "arq_prompt_ui.py:index", "get_request", {"prompt_id": current_id})
+    agent_log("H4", "arq_prompt_ui.py:index", "get_request", {
+      "prompt_id": current_id,
+      "workflow_id": current_workflow_id
+    })
     # endregion
 
-  prompt = prompts.get(current_id, {})
-  expected_keys_text = "\n".join(prompt.get("expected_keys", []))
-  arq_text = json.dumps(prompt.get("arq", {}), indent=2)
+  prompt = prompts.get(current_id, {}) if current_id else {}
+  expected_keys_text = "\n".join(prompt.get("expected_keys", [])) if prompt else ""
+  arq_text = json.dumps(prompt.get("arq", {}), indent=2) if prompt else ""
   rendered = render_prompt_text(prompt) if prompt else ""
 
   return render_template_string(
@@ -296,6 +534,12 @@ def index():
     base_url=DEFAULT_BASE_URL,
     model=DEFAULT_MODEL,
     run_result=run_result,
+    workflows=workflows,
+    workflow_ids=workflow_ids,
+    current_workflow_id=current_workflow_id,
+    current_workflow=current_workflow,
+    workflow_result=workflow_result,
+    workflow_item=workflow_item,
   )
 
 
