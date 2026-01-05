@@ -10,7 +10,7 @@
       ],
       "task": "Return JSON: {\"fruit_or_not\": \"<yes|no>\", \"reason\": \"<one short sentence>\"}.",
       "arq": {
-        "current_context": "We received the item name: 'tomato'",
+        "current_context": "We received the item name: 'banana'",
         "active_guideline": "Classify as fruit or not (botanical rule)",
         "relevant_constraints": [
           "Fruit develops from a flower and contains seeds"

@@ -28,6 +28,7 @@ Use these toy prompts to sanity-check ARQ formatting and model responses. Each i
 
 ## Notes
 - Simple UI: `python scripts/arq_prompt_ui.py` then open `http://localhost:5000` to list/edit prompts and preview rendered text (saves back to `arq-toy-prompts.json`).
+- From the UI you can also send the rendered prompt to Ollama: fill Base URL/model if needed (defaults `http://localhost:11434`, `llama3:8b`) and click “Run via Ollama” to see parsed JSON and raw text.
 - Each prompt embeds an ARQ JSON block plus explicit output schema.
 - Scripts in `scripts/run-arq-toy.ps1` use these same keys for validation.
 - Logs are written under `logs/arq-toy/` when the runner executes.

@@ -3,12 +3,15 @@ Minimal Flask UI to list, view, render, and edit ARQ toy prompts.
 
 Usage:
   python scripts/arq_prompt_ui.py
-Then open http://localhost:5000
+Then open http://localhost:5004
 """
 
 from __future__ import annotations
 
 import json
+import os
+import urllib.request
+import urllib.error
 from pathlib import Path
 from typing import Dict, Any, List
 
@@ -18,6 +21,8 @@ from flask import Flask, request, redirect, url_for, render_template_string
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROMPTS_PATH = REPO_ROOT / "arq-toy-prompts.json"
 LOG_PATH = REPO_ROOT / ".cursor" / "debug.log"
+DEFAULT_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "llama3:8b")
 
 
 app = Flask(__name__)
@@ -82,6 +87,37 @@ def render_prompt_text(p: Dict[str, Any]) -> str:
   return rendered
 
 
+def call_ollama(prompt_text: str, base_url: str, model: str) -> Dict[str, Any]:
+  payload = json.dumps({
+    "model": model,
+    "prompt": prompt_text,
+    "stream": False,
+  }).encode("utf-8")
+  req = urllib.request.Request(
+    url=base_url.rstrip("/") + "/api/generate",
+    data=payload,
+    headers={"Content-Type": "application/json"},
+    method="POST",
+  )
+  try:
+    with urllib.request.urlopen(req, timeout=300) as resp:
+      raw_bytes = resp.read()
+      raw_text = raw_bytes.decode("utf-8", errors="replace")
+      try:
+        parsed = json.loads(raw_text)
+      except json.JSONDecodeError:
+        parsed = None
+      # region agent log
+      agent_log("H5", "arq_prompt_ui.py:call_ollama", "call_success", {"len": len(raw_text), "status": resp.status})
+      # endregion
+      return {"raw_text": raw_text, "parsed": parsed, "error": None}
+  except Exception as exc:
+    # region agent log
+    agent_log("H5", "arq_prompt_ui.py:call_ollama", "call_error", {"error": str(exc)})
+    # endregion
+    return {"raw_text": "", "parsed": None, "error": str(exc)}
+
+
 TEMPLATE = r"""
 <!doctype html>
 <html lang="en">
@@ -104,6 +140,8 @@ TEMPLATE = r"""
     .btn:hover { background: #094bcc; }
     pre { background: #111; color: #eee; padding: 12px; border-radius: 6px; overflow-x: auto; }
     .status { margin-bottom: 12px; color: #0a6c1f; }
+    .error { color: #b00020; margin-top: 8px; }
+    .small { font-size: 12px; color: #555; }
   </style>
 </head>
 <body>
@@ -137,7 +175,7 @@ TEMPLATE = r"""
         <textarea id="arq" name="arq" style="min-height: 180px;">{{ arq_text }}</textarea>
 
         <div class="actions">
-          <button type="submit" class="btn">Save</button>
+          <button type="submit" name="action" value="save" class="btn">Save</button>
         </div>
       </form>
     </div>
@@ -145,6 +183,36 @@ TEMPLATE = r"""
     <div class="card" style="flex:1;">
       <h3>Rendered Prompt</h3>
       <pre>{{ rendered }}</pre>
+      <form method="post" action="{{ url_for('index', prompt_id=current_id) }}">
+        <div class="row">
+          <div>
+            <label for="base_url">Base URL</label>
+            <input id="base_url" name="base_url" value="{{ base_url }}" />
+            <div class="small">Default: http://localhost:11434</div>
+          </div>
+          <div>
+            <label for="model">Model</label>
+            <input id="model" name="model" value="{{ model }}" />
+            <div class="small">Default: llama3:8b</div>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" name="action" value="run" class="btn">Run via Ollama</button>
+        </div>
+      </form>
+      {% if run_result %}
+        <h4>Run Result</h4>
+        {% if run_result.error %}
+          <div class="error">Error: {{ run_result.error }}</div>
+        {% endif %}
+        {% if run_result.parsed %}
+          <div><strong>Parsed JSON:</strong></div>
+          <pre>{{ run_result.parsed | tojson(indent=2) }}</pre>
+        {% else %}
+          <div class="small">Response was not valid JSON; showing raw text.</div>
+          <pre>{{ run_result.raw_text }}</pre>
+        {% endif %}
+      {% endif %}
     </div>
   </div>
 </body>
@@ -157,42 +225,55 @@ def index():
   status = ""
   prompts = load_prompts()
   prompt_ids = sorted(prompts.keys())
+  run_result = None
 
   current_id = request.args.get("prompt_id") or (prompt_ids[0] if prompt_ids else "")
   if current_id not in prompts and prompt_ids:
     current_id = prompt_ids[0]
 
   if request.method == "POST":
+    action = request.form.get("action", "save")
     # region agent log
-    agent_log("H4", "arq_prompt_ui.py:index", "post_request", {"prompt_id": current_id})
+    agent_log("H4", "arq_prompt_ui.py:index", "post_request", {"prompt_id": current_id, "action": action})
     # endregion
     if not current_id:
       return "No prompt selected", 400
-    preamble = request.form.get("preamble", "")
-    task = request.form.get("task", "")
-    expected_keys_raw = request.form.get("expected_keys", "")
-    arq_text = request.form.get("arq", "")
 
-    # Normalize expected keys
-    expected_keys: List[str] = []
-    for part in expected_keys_raw.replace(",", "\n").splitlines():
-      k = part.strip()
-      if k:
-        expected_keys.append(k)
+    if action == "save":
+      preamble = request.form.get("preamble", "")
+      task = request.form.get("task", "")
+      expected_keys_raw = request.form.get("expected_keys", "")
+      arq_text = request.form.get("arq", "")
 
-    try:
-      arq_obj = json.loads(arq_text)
-    except json.JSONDecodeError as exc:
-      return f"Invalid ARQ JSON: {exc}", 400
+      expected_keys: List[str] = []
+      for part in expected_keys_raw.replace(",", "\n").splitlines():
+        k = part.strip()
+        if k:
+          expected_keys.append(k)
 
-    prompt = prompts[current_id]
-    prompt["preamble"] = preamble
-    prompt["task"] = task
-    prompt["expected_keys"] = expected_keys
-    prompt["arq"] = arq_obj
+      try:
+        arq_obj = json.loads(arq_text)
+      except json.JSONDecodeError as exc:
+        return f"Invalid ARQ JSON: {exc}", 400
 
-    save_prompts(prompts)
-    status = f"Saved prompt '{current_id}'."
+      prompt = prompts[current_id]
+      prompt["preamble"] = preamble
+      prompt["task"] = task
+      prompt["expected_keys"] = expected_keys
+      prompt["arq"] = arq_obj
+
+      save_prompts(prompts)
+      status = f"Saved prompt '{current_id}'."
+
+    elif action == "run":
+      base_url = request.form.get("base_url", DEFAULT_BASE_URL)
+      model = request.form.get("model", DEFAULT_MODEL)
+      prompt = prompts.get(current_id, {})
+      rendered_prompt = render_prompt_text(prompt) if prompt else ""
+      run_result = call_ollama(rendered_prompt, base_url, model)
+      status = f"Ran prompt '{current_id}' via {base_url} ({model})"
+    else:
+      status = f"Unknown action '{action}'."
   else:
     # region agent log
     agent_log("H4", "arq_prompt_ui.py:index", "get_request", {"prompt_id": current_id})
@@ -212,9 +293,12 @@ def index():
     arq_text=arq_text,
     rendered=rendered,
     status=status,
+    base_url=DEFAULT_BASE_URL,
+    model=DEFAULT_MODEL,
+    run_result=run_result,
   )
 
 
 if __name__ == "__main__":
-  app.run(host="127.0.0.1", port=5000, debug=False)
+  app.run(host="127.0.0.1", port=5004, debug=False)
 
