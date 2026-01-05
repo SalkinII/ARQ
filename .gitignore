@@ -1,0 +1,12 @@
+# Local environment files
+.env
+.env.*
+
+# Cursor/IDE context exports
+.context/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+
