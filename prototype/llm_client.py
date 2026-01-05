@@ -42,22 +42,50 @@ class LlmClient:
         }
         
         try:
+            # #region agent log
+            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+                import time
+                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"C","location":"llm_client.py:44","message":"Sending request to Ollama","data":{"url":url,"model":self.model,"prompt_length":len(prompt),"prompt_preview":prompt[:300]},"timestamp":int(time.time()*1000)})+"\n")
+            # #endregion
+            
             response = requests.post(url, json=payload, timeout=timeout)
             response.raise_for_status()
             
             # Parse streaming response (even though stream=False, response may be NDJSON)
             raw_text = response.text
             
+            # #region agent log
+            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+                import time
+                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"C","location":"llm_client.py:50","message":"Received raw response","data":{"raw_text_length":len(raw_text),"raw_text_preview":raw_text[:500],"is_json":False},"timestamp":int(time.time()*1000)})+"\n")
+            # #endregion
+            
             # Try to parse as JSON first
             try:
                 data = json.loads(raw_text)
                 response_text = data.get("response", "")
+                # #region agent log
+                with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+                    import time
+                    f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"C","location":"llm_client.py:56","message":"Parsed as single JSON","data":{"response_text_length":len(response_text),"response_text_preview":response_text[:500]},"timestamp":int(time.time()*1000)})+"\n")
+                # #endregion
             except json.JSONDecodeError:
                 # If not JSON, try to extract from NDJSON format
                 response_text = self._extract_from_ndjson(raw_text)
+                # #region agent log
+                with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+                    import time
+                    f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"C","location":"llm_client.py:61","message":"Extracted from NDJSON","data":{"response_text_length":len(response_text),"response_text_preview":response_text[:500]},"timestamp":int(time.time()*1000)})+"\n")
+                # #endregion
             
             # Parse JSON from response text
             parsed = self._extract_json(response_text)
+            
+            # #region agent log
+            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+                import time
+                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"C","location":"llm_client.py:65","message":"JSON extraction result","data":{"parsed":parsed is not None,"parsed_keys":list(parsed.keys()) if parsed else None},"timestamp":int(time.time()*1000)})+"\n")
+            # #endregion
             
             if parsed is None:
                 raise ValueError(f"Could not parse JSON from LLM response: {response_text[:200]}")
@@ -135,6 +163,7 @@ class LlmClient:
     def _extract_json(self, text: str) -> Optional[Dict[str, Any]]:
         """
         Extract JSON from text, handling code fences and plain JSON.
+        More aggressive extraction for models that don't follow format.
         
         Args:
             text: Text that may contain JSON
@@ -144,29 +173,60 @@ class LlmClient:
         """
         # Try direct JSON parse
         try:
-            return json.loads(text)
+            return json.loads(text.strip())
         except json.JSONDecodeError:
             pass
         
-        # Try to find JSON in code fence
+        # Try to find JSON in code fence (json, jsonc, or no language specified)
         json_fence_match = re.search(
-            r'```json\s*(.+?)\s*```',
+            r'```(?:json|jsonc)?\s*(.+?)\s*```',
             text,
-            re.DOTALL
+            re.DOTALL | re.IGNORECASE
         )
         if json_fence_match:
             try:
-                return json.loads(json_fence_match.group(1))
+                return json.loads(json_fence_match.group(1).strip())
             except json.JSONDecodeError:
                 pass
         
-        # Try to find JSON object in braces
-        brace_match = re.search(r'\{.*\}', text, re.DOTALL)
-        if brace_match:
+        # Try to find JSON object in braces (more aggressive - find deepest nested)
+        # Look for { ... } that might be JSON
+        brace_matches = list(re.finditer(r'\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}', text, re.DOTALL))
+        # Try largest match first (most likely to be complete JSON)
+        for match in sorted(brace_matches, key=lambda m: len(m.group(0)), reverse=True):
             try:
-                return json.loads(brace_match.group(0))
+                parsed = json.loads(match.group(0))
+                # Validate it has expected structure
+                if isinstance(parsed, dict) and ("arq_query" in parsed or "result" in parsed):
+                    return parsed
             except json.JSONDecodeError:
-                pass
+                continue
+        
+        # Last resort: try to find any JSON-like structure
+        # Look for lines that look like JSON key-value pairs
+        lines = text.split('\n')
+        json_lines = []
+        in_json = False
+        brace_count = 0
+        
+        for line in lines:
+            stripped = line.strip()
+            if '{' in stripped:
+                in_json = True
+                brace_count += stripped.count('{') - stripped.count('}')
+            if in_json:
+                json_lines.append(line)
+                if '}' in stripped:
+                    brace_count += stripped.count('}') - stripped.count('{')
+                    if brace_count <= 0:
+                        json_text = '\n'.join(json_lines)
+                        try:
+                            return json.loads(json_text)
+                        except json.JSONDecodeError:
+                            pass
+                        json_lines = []
+                        in_json = False
+                        brace_count = 0
         
         return None
 

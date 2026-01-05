@@ -26,17 +26,21 @@ class ArqPromptBuilder:
         Returns:
             Formatted prompt string
         """
-        # Substitute variables in ARQ template
-        arq_json = ArqPromptBuilder._substitute_variables(
-            json.dumps(arq_template, indent=2),
-            state
-        )
+        # Substitute variables in ARQ template DICT first, then convert to JSON
+        # This ensures {variable} placeholders in string values are replaced
+        substituted_template = ArqPromptBuilder._substitute_variables_in_dict(arq_template, state)
+        arq_json = json.dumps(substituted_template, indent=2)
         
         # Substitute variables in task
         task_text = ArqPromptBuilder._substitute_variables(task, state)
         
         # Build prompt
         parts = []
+        
+        # Add explicit JSON-only instruction first
+        parts.append("IMPORTANT: You must respond with ONLY valid JSON. No prose, no explanations, no markdown formatting. Just pure JSON starting with { and ending with }.")
+        parts.append("")
+        
         if preamble:
             parts.append(preamble.strip())
             parts.append("")
@@ -48,8 +52,39 @@ class ArqPromptBuilder:
         parts.append("")
         parts.append("## Task")
         parts.append(task_text)
+        parts.append("")
+        parts.append("Remember: Respond with ONLY JSON, nothing else.")
         
-        return "\n".join(parts)
+        final_prompt = "\n".join(parts)
+        
+        # #region agent log
+        with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
+            import time
+            f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"E","location":"arq_prompt_builder.py:52","message":"Built prompt","data":{"state_keys":list(state.keys()),"arq_template_has_item":str(arq_template).find("{item}")>=0,"arq_json_has_item":arq_json.find("{item}")>=0,"task_has_item":task.find("{item}")>=0,"task_text_has_item":task_text.find("{item}")>=0,"task_length":len(task_text),"task_preview":task_text[:300],"prompt_length":len(final_prompt),"prompt_preview":final_prompt[:500],"full_prompt":final_prompt},"timestamp":int(time.time()*1000)})+"\n")
+        # #endregion
+        
+        return final_prompt
+    
+    @staticmethod
+    def _substitute_variables_in_dict(obj: Any, state: Dict[str, Any]) -> Any:
+        """
+        Recursively substitute {variable} placeholders in a dict/list structure.
+        
+        Args:
+            obj: Dictionary, list, or string to process
+            state: State dictionary
+            
+        Returns:
+            Object with substituted values
+        """
+        if isinstance(obj, dict):
+            return {k: ArqPromptBuilder._substitute_variables_in_dict(v, state) for k, v in obj.items()}
+        elif isinstance(obj, list):
+            return [ArqPromptBuilder._substitute_variables_in_dict(item, state) for item in obj]
+        elif isinstance(obj, str):
+            return ArqPromptBuilder._substitute_variables(obj, state)
+        else:
+            return obj
     
     @staticmethod
     def _substitute_variables(text: str, state: Dict[str, Any]) -> str:

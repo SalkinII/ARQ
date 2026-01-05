@@ -29,7 +29,7 @@
       "description": "Whether tool invocation needed"
     },
     "tool_name": {
-      "type": "string",
+      "type": ["string", "null"],
       "description": "Tool to invoke if requires_tool=true"
     },
     "confidence_threshold": {
