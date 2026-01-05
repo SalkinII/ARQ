@@ -57,12 +57,6 @@ class ArqPromptBuilder:
         
         final_prompt = "\n".join(parts)
         
-        # #region agent log
-        with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-            import time
-            f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"E","location":"arq_prompt_builder.py:52","message":"Built prompt","data":{"state_keys":list(state.keys()),"arq_template_has_item":str(arq_template).find("{item}")>=0,"arq_json_has_item":arq_json.find("{item}")>=0,"task_has_item":task.find("{item}")>=0,"task_text_has_item":task_text.find("{item}")>=0,"task_length":len(task_text),"task_preview":task_text[:300],"prompt_length":len(final_prompt),"prompt_preview":final_prompt[:500],"full_prompt":final_prompt},"timestamp":int(time.time()*1000)})+"\n")
-        # #endregion
-        
         return final_prompt
     
     @staticmethod

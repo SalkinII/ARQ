@@ -51,12 +51,6 @@ class NodeExecutor:
         # Build ARQ prompt
         prompt = self._build_prompt(spec, state)
         
-        # #region agent log
-        import time
-        with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-            f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"B","location":"node_executor.py:52","message":"Built prompt for node","data":{"node_id":node_id,"state_dict":state.to_dict(),"prompt_length":len(prompt),"prompt_preview":prompt[:400]},"timestamp":int(time.time()*1000)})+"\n")
-        # #endregion
-        
         # Call LLM - try chat API first (better format following), fallback to generate
         try:
             # Use chat API for better JSON format adherence
@@ -64,24 +58,12 @@ class NodeExecutor:
                 {"role": "user", "content": prompt}
             ]
             response = self.llm_client.chat(messages)
-            
-            # #region agent log
-            import time
-            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"D","location":"node_executor.py:59","message":"Received LLM response","data":{"response_keys":list(response.keys()) if isinstance(response,dict) else None,"has_arq_query":"arq_query" in response if isinstance(response,dict) else False,"has_result":"result" in response if isinstance(response,dict) else False},"timestamp":int(time.time()*1000)})+"\n")
-            # #endregion
         except Exception as e:
             raise Exception(f"LLM call failed for node {node_id}: {e}") from e
         
         # Extract ARQ query and result
         arq_query = response.get("arq_query")
         result = response.get("result")
-        
-        # #region agent log
-        import time
-        with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-            f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"G","location":"node_executor.py:77","message":"Extracted arq_query and result","data":{"arq_query_keys":list(arq_query.keys()) if arq_query else None,"result_keys":list(result.keys()) if result else None},"timestamp":int(time.time()*1000)})+"\n")
-        # #endregion
         
         if arq_query is None:
             raise ValueError(f"Response missing 'arq_query' field: {response}")
@@ -91,17 +73,7 @@ class NodeExecutor:
         # Validate ARQ query
         try:
             self.arq_validator.validate(arq_query)
-            # #region agent log
-            import time
-            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"G","location":"node_executor.py:87","message":"ARQ validation passed","data":{},"timestamp":int(time.time()*1000)})+"\n")
-            # #endregion
         except ArqValidationException as e:
-            # #region agent log
-            import time
-            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"G","location":"node_executor.py:89","message":"ARQ validation failed","data":{"error":str(e)},"timestamp":int(time.time()*1000)})+"\n")
-            # #endregion
             raise Exception(f"ARQ validation failed for node {node_id}: {e}") from e
         
         # Update state with result
@@ -179,11 +151,6 @@ class NodeExecutor:
             # Use the last match (actual Task section, not Prompt Template placeholder)
             task_match = task_matches[-1]
             spec["task"] = task_match.group(1).strip()
-            # #region agent log
-            import time
-            with open('d:\\vita2025\\ARQ\\.cursor\\debug.log', 'a', encoding='utf-8') as f:
-                f.write(json.dumps({"sessionId":"debug-session","runId":"post-fix","hypothesisId":"F","location":"node_executor.py:156","message":"Extracted task text","data":{"task_length":len(spec["task"]),"task_preview":spec["task"][:400],"task_full":spec["task"]},"timestamp":int(time.time()*1000)})+"\n")
-            # #endregion
         
         # Extract post-processing (if present)
         postproc_match = re.search(
