@@ -60,7 +60,7 @@
       ],
       "task": "Return JSON: {\"top_tasks\": [\"<task1>\", \"<task2>\"], \"reason\": \"<one sentence>\"}.",
       "arq": {
-        "current_context": "Tasks: refill groceries, fix router, book dentist",
+        "current_context": "Tasks: start cardiac resuscitation, fix router, water plants",
         "active_guideline": "Pick the two most urgent tasks",
         "relevant_constraints": [
           "Router outage stops internet",
