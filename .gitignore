@@ -5,6 +5,11 @@
 # Cursor/IDE context exports
 .context/
 
+# Local logs and scratch
+logs/
+*.log
+*.ndjson
+
 # OS metadata
 .DS_Store
 Thumbs.db
