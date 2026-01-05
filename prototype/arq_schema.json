@@ -1,0 +1,54 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ARQ Query Schema",
+  "type": "object",
+  "required": ["current_context", "active_guideline", "next_step", "reasoning"],
+  "properties": {
+    "current_context": {
+      "type": "string",
+      "minLength": 10,
+      "description": "Current workflow state"
+    },
+    "active_guideline": {
+      "type": "string",
+      "minLength": 10,
+      "description": "The constraint being followed"
+    },
+    "relevant_constraints": {
+      "type": "array",
+      "items": {"type": "string"},
+      "minItems": 1,
+      "description": "List of applicable constraints"
+    },
+    "action_taken_before": {
+      "type": "boolean",
+      "description": "Whether this action was previously attempted"
+    },
+    "requires_tool": {
+      "type": "boolean",
+      "description": "Whether tool invocation needed"
+    },
+    "tool_name": {
+      "type": "string",
+      "description": "Tool to invoke if requires_tool=true"
+    },
+    "confidence_threshold": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Minimum confidence required"
+    },
+    "next_step": {
+      "type": "string",
+      "minLength": 10,
+      "description": "Explicit next action"
+    },
+    "reasoning": {
+      "type": "string",
+      "minLength": 20,
+      "description": "Why this action is appropriate"
+    }
+  },
+  "additionalProperties": false
+}
+

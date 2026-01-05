@@ -1,0 +1,41 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ARQ Toy Workflow State",
+  "type": "object",
+  "description": "State passed between ARQ toy workflow nodes",
+  "properties": {
+    "item": {
+      "type": "string",
+      "description": "Item name to classify"
+    },
+    "classification": {
+      "type": "string",
+      "description": "Classification result (fruit/not_fruit)"
+    },
+    "reason": {
+      "type": "string",
+      "description": "Reasoning for classification"
+    },
+    "arqTrace": {
+      "type": "array",
+      "description": "ARQ audit trail",
+      "items": {
+        "type": "object",
+        "properties": {
+          "node_id": {"type": "string"},
+          "arq_query": {"type": "object"},
+          "timestamp": {"type": "string"},
+          "outcome": {"type": "string"}
+        },
+        "required": ["node_id", "arq_query", "timestamp"]
+      }
+    },
+    "currentNode": {
+      "type": "string",
+      "description": "Current node being executed"
+    }
+  },
+  "required": ["currentNode"],
+  "additionalProperties": true
+}
+

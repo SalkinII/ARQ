@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../.context/lg_wf_cat/schemas/core/workflow.schema.json",
+  "id": "arq-toy-v1",
+  "name": "ARQ Toy Workflow",
+  "version": "1.0.0",
+  "description": "Minimal workflow demonstrating ARQ integration with fruit classification",
+  "priority": 1,
+  "stateSchema": "./state-schema.json",
+  "nodes": [
+    {"id": "start", "type": "control", "specPath": "./nodes/start.md"},
+    {"id": "classify-item", "type": "analysis", "specPath": "./nodes/classify-item.md"},
+    {"id": "end", "type": "control", "specPath": "./nodes/end.md"}
+  ],
+  "edges": [
+    {"from": "start", "to": "classify-item"},
+    {"from": "classify-item", "to": "end"}
+  ],
+  "entryNode": "start",
+  "phi_risk": "none",
+  "requires_phi_detection": false
+}
+
