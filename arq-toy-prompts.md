@@ -27,6 +27,7 @@ Use these toy prompts to sanity-check ARQ formatting and model responses. Each i
    - Expected keys: `answer`, `reason`.
 
 ## Notes
+- Simple UI: `python scripts/arq_prompt_ui.py` then open `http://localhost:5000` to list/edit prompts and preview rendered text (saves back to `arq-toy-prompts.json`).
 - Each prompt embeds an ARQ JSON block plus explicit output schema.
 - Scripts in `scripts/run-arq-toy.ps1` use these same keys for validation.
 - Logs are written under `logs/arq-toy/` when the runner executes.

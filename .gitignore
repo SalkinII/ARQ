@@ -4,6 +4,7 @@
 
 # Cursor/IDE context exports
 .context/
+.cursor/
 
 # Local logs and scratch
 logs/
